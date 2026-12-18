@@ -217,3 +217,177 @@ Create one Grafana alert rule:
 5. HPA is not required in this Set B paper.
 6. Use the cluster's default StorageClass for PVC provisioning where available. If dynamic provisioning is unavailable, assess the PVC manifest and documented storage limitation fairly.
 7. Award marks for working, verifiable configurations rather than the mere presence of YAML files.
+
+---
+
+# Student Submission — Set B
+
+## Student Details
+
+- Name: Vikrant Baliyan
+- University Roll Number: 202401100400211
+- Subject: SSED (AI316B)
+- Application: Online Food Ordering System
+
+## Technology Stack
+
+- Angular frontend
+- Java Spring Boot backend
+- MySQL database
+- Docker and Kubernetes (Minikube)
+- Prometheus and Grafana
+
+## Repository and Docker Hub
+
+- Fork: https://github.com/VikrantBaliyan1453/SSED-ESE-Set-B
+- Frontend: https://hub.docker.com/r/vikrantbaliyan/food-frontend
+- Backend: https://hub.docker.com/r/vikrantbaliyan/food-backend
+
+## Q1: Build and Deployment
+
+```bash
+docker build -t vikrantbaliyan/food-frontend:v1 ./frontend
+docker build -t vikrantbaliyan/food-backend:v1 ./backend
+docker push vikrantbaliyan/food-frontend:v1
+docker push vikrantbaliyan/food-backend:v1
+
+minikube start --driver=docker --cpus=4 --memory=4096
+
+minikube image load vikrantbaliyan/food-frontend:v1
+minikube image load vikrantbaliyan/food-backend:v1
+
+docker pull mysql:8.0
+minikube image load mysql:8.0
+
+kubectl apply -f k8s/00-namespace.yaml
+kubectl apply -f k8s/
+kubectl get all -n food-ordering
+kubectl get pvc -n food-ordering
+```
+
+The application uses multi-stage Docker builds,
+Kubernetes Deployments, ClusterIP and NodePort Services,
+ConfigMap, Secret, CPU and memory limits, health probes
+and a 1Gi MySQL persistent volume.
+
+The supplied database credentials are local demonstration
+credentials only and must be replaced for production use.
+
+## Application Access
+
+Run in a separate terminal:
+
+```bash
+kubectl port-forward -n food-ordering svc/frontend 8080:80
+```
+
+- Application: http://localhost:8080
+- Menu API: http://localhost:8080/api/menu
+- Health: http://localhost:8080/actuator/health
+- Metrics: http://localhost:8080/actuator/prometheus
+
+## Application Testing
+
+```bash
+curl http://localhost:8080/api/menu
+
+curl -X POST http://localhost:8080/api/orders \
+-H "Content-Type: application/json" \
+-d '{"items":[{"id":1,"quantity":1}]}'
+
+curl http://localhost:8080/actuator/health
+```
+
+The supplied backend supports demonstration orders.
+It does not implement persistent order storage.
+
+## Q2: Monitoring Setup
+
+```bash
+docker pull prom/prometheus:v2.55.1
+docker pull grafana/grafana:11.3.0
+minikube image load prom/prometheus:v2.55.1
+minikube image load grafana/grafana:11.3.0
+
+kubectl apply -f monitoring/prometheus-config.yaml
+kubectl apply -f monitoring/prometheus-deployment.yaml
+kubectl apply -f monitoring/grafana-deployment.yaml
+```
+
+Run the following in separate terminals:
+
+```bash
+kubectl port-forward -n food-ordering svc/prometheus 9090:9090
+kubectl port-forward -n food-ordering svc/grafana 3000:3000
+```
+
+- Prometheus: http://localhost:9090
+- Targets: http://localhost:9090/targets
+- Grafana: http://localhost:3000
+- Dashboard: http://localhost:3000/d/ag7mu0xx0ccu8b
+
+Configure Grafana with the Prometheus data source URL:
+http://prometheus:9090
+
+Import the exported dashboard JSON and configure its
+Prometheus data source. Recreate or import the exported
+alert rule using the corresponding data source UID.
+
+These URLs require local Kubernetes port-forwarding.
+
+## PromQL Queries
+
+### HTTP Request Rate
+
+```promql
+sum(rate(http_server_requests_seconds_count[5m]))
+```
+
+Measures average HTTP requests per second.
+
+### P95 Latency
+
+```promql
+histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket[5m])))
+```
+
+Estimates the 95th percentile response latency in seconds.
+
+### HTTP 5xx Error Rate
+
+```promql
+sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) or vector(0)
+```
+
+Measures server error responses per second.
+The zero fallback handles absent error series and must
+be interpreted alongside scrape target availability.
+
+### Backend Availability
+
+```promql
+up{job="food-ordering-spring"}
+```
+
+Shows backend scrape availability. Kube-state-metrics
+is not installed, so direct Pod readiness metrics
+are not included in Grafana.
+
+## Alert Configuration
+
+- Rule: High P95 Latency
+- Threshold: Above 1 second
+- Pending period: 2 minutes
+- Evaluation interval: 30 seconds
+- Minimum API request rate: Above 0.1 requests/second
+- No-data behavior: Normal
+
+The alert excludes health probes and monitoring endpoints
+to focus on application API traffic.
+
+## Monitoring Exports
+
+- monitoring/grafana/food-ordering-dashboard.json
+- monitoring/grafana/food-ordering-alert.yaml
+- monitoring/prometheus.yml
+
